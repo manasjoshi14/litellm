@@ -885,6 +885,39 @@ def test_azure_deployment_id_selects_chat_completions_endpoint(respx_mock: MockR
     assert response.choices[0].message.content == "Hello"
 
 
+@pytest.mark.parametrize("deployment", ["gpt-4.1", "gpt-4o"])
+def test_azure_chat_completion_forwards_the_requested_service_tier(respx_mock: MockRouter, deployment: str) -> None:
+    api_base: Final = "https://example-resource.openai.azure.com"
+    url: Final = f"{api_base}/openai/deployments/{deployment}/chat/completions"
+    payload: Final = {
+        "id": "chatcmpl-service-tier",
+        "object": "chat.completion",
+        "created": 1700000000,
+        "model": deployment,
+        "choices": [{"index": 0, "message": {"role": "assistant", "content": "Hello"}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 5, "completion_tokens": 1, "total_tokens": 6},
+    }
+    upstream: Final = respx_mock.post(url__startswith=url).mock(return_value=httpx.Response(200, json=payload))
+    messages: Final = [{"role": "user", "content": "Hello"}]
+
+    litellm.completion(
+        model=f"azure/{deployment}",
+        messages=messages,
+        api_base=api_base,
+        api_key="<API_KEY>",
+        api_version="2025-04-01-preview",
+        drop_params=True,
+        service_tier="priority",
+    )
+
+    assert upstream.call_count == 1
+    assert json.loads(upstream.calls[0].request.content) == {
+        "model": deployment,
+        "messages": messages,
+        "service_tier": "priority",
+    }
+
+
 @pytest.mark.respx(assert_all_called=True)
 def test_responses_api_version_leaves_the_chat_route_and_body_untouched(respx_mock: MockRouter) -> None:
     url: Final = "https://example-resource.openai.azure.com/openai/deployments/gpt-5.4-nano/chat/completions"
